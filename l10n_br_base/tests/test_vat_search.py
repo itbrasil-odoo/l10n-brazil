@@ -1,6 +1,7 @@
 # Copyright (C) 2026-Today - Akretion (<https://www.akretion.com>)
 # License AGPL-3.0 or later (http://www.gnu.org/licenses/agpl).
 
+from odoo.fields import Domain
 from odoo.tests import TransactionCase
 
 
@@ -49,3 +50,20 @@ class VatSearchTest(TransactionCase):
             .search([("vat", "ilike", "56.647.352/0001-98")])
         )
         self.assertNotIn(self.partner, matches)
+
+    def test_search_vat_formatted_nested(self):
+        matches = self.env["res.partner"].search(
+            ["|", ("name", "=", "No Such Name"), ("vat", "ilike", "56.647.352")]
+        )
+        self.assertIn(self.partner, matches)
+
+    def test_search_internal_operator(self):
+        """Record rules on relational paths reach _search as a Domain with
+        internal operators ("any!"); expanding the VAT must not break it."""
+        child = self.env["res.partner"].create(
+            {"name": "VAT Search Child", "parent_id": self.partner.id}
+        )
+        matches = self.env["res.partner"].search(
+            Domain("child_ids", "any!", Domain("id", "=", child.id))
+        )
+        self.assertEqual(matches, self.partner)
