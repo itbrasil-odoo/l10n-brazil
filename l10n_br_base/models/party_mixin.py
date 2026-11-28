@@ -5,6 +5,7 @@ from erpbrasil.base import misc
 from erpbrasil.base.fiscal import cnpj_cpf
 
 from odoo import api, fields, models
+from odoo.fields import Domain
 
 
 class PartyMixin(models.AbstractModel):
@@ -114,25 +115,25 @@ class PartyMixin(models.AbstractModel):
         """
         if self.env.context.get("no_stripped_match"):
             return domain
-        new_domain = []
-        for term in domain:
+
+        def expand(condition):
+            value = condition.value
             if (
-                isinstance(term, list | tuple)
-                and len(term) == 3
-                and term[0] == "vat"
-                and term[1] in ("ilike", "=ilike")
-                and term[2]
+                condition.field_expr == "vat"
+                and condition.operator in ("ilike", "=ilike")
+                and value
             ):
-                stripped = "".join(char for char in str(term[2]) if char.isalnum())
-                if stripped and stripped != term[2]:
-                    new_domain += [
-                        "|",
-                        ("vat", term[1], term[2]),
-                        ("cnpj_cpf_stripped", term[1], stripped),
-                    ]
-                    continue
-            new_domain.append(term)
-        return new_domain
+                stripped = "".join(char for char in str(value) if char.isalnum())
+                if stripped and stripped != value:
+                    return condition | Domain(
+                        "cnpj_cpf_stripped", condition.operator, stripped
+                    )
+            return condition
+
+        # Work on the Domain object, not on its list form: the ORM also calls
+        # _search with internal operators such as "any!" (record rules on
+        # relational paths), which Domain() rejects when rebuilt from a list.
+        return Domain(domain).map_conditions(expand)
 
     @api.model
     def _search(
