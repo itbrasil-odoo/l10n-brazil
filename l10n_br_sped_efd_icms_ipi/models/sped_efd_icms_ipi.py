@@ -121,6 +121,35 @@ def entry_withdrawn(document):
     return bool(moves) and all(move.state == "cancel" for move in moves)
 
 
+def bill_reversal(document):
+    """The shadow document of a vendor bill reversed in Odoo.
+
+    Reversing a vendor bill (a credit note "Estorno de: ...") gives the credit
+    note a fiscal document of its own: issued by the same third party, on the
+    exit side, with the operation's return. It is not a document anybody
+    issued, so it has no key: the original's cannot be copied (a key is
+    unique per issuer), and it sometimes lands in the number instead. The
+    bill it undoes is still a valid NF-e of the third party. Bookkeeping the
+    shadow would declare a second, exit, C100 for the same NF-e, and the PVA
+    refuses its number ("NUM_DOC: Tamanho do campo inválido").
+
+    The original bill stays in the file: the goods came in, and the reversal
+    only settles the payable. A real return goes out on the store's own NF-e
+    (issuer company), which this rule does not touch; and a document a third
+    party really issued has a key of its own, so it is kept too.
+    """
+    if document.issuer == DOCUMENT_ISSUER_COMPANY or "move_ids" not in document:
+        return False
+    moves = document.move_ids
+    return (
+        not document.document_key
+        and bool(moves)
+        and all(
+            move.move_type == "in_refund" and move.reversed_entry_id for move in moves
+        )
+    )
+
+
 def has_items(document):
     """Whether the document is written with its items (C170).
 
@@ -1586,6 +1615,7 @@ class RegistroC100(models.Model):
             lambda doc: not has_only_reform_taxes(doc)
             and doc.state_edoc not in ("denegada", "inutilizada")
             and not entry_withdrawn(doc)
+            and not bill_reversal(doc)
         )
         return [("id", "in", documents.ids)]
 

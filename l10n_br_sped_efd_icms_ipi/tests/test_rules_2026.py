@@ -660,6 +660,80 @@ class TestPvaRules(Rules2026Common):
         self.assertNotIn(withdrawn.id, ids)
         self.assertIn(relaunched.id, ids)
 
+    def _move_of(self, document, move_type, **vals):
+        """A vendor bill or credit note carrying the fiscal document."""
+        journal = self.env["account.journal"].search(
+            [("type", "=", "purchase"), ("company_id", "=", self.company.id)],
+            limit=1,
+        )
+        if not journal:
+            self.skipTest("no purchase journal in this database")
+        move = self.env["account.move"].create(
+            {
+                "move_type": move_type,
+                "journal_id": journal.id,
+                "partner_id": self.partner.id,
+                **vals,
+            }
+        )
+        move.fiscal_document_id = document
+        self.assertIn(move, document.move_ids)
+        # linking the bill moves the document back to draft and dates the
+        # entry with the bill's date (today): put both back in the period
+        document.write(
+            {"state_edoc": "autorizada", "date_in_out": document.document_date}
+        )
+        return move
+
+    def _bookkept_ids(self):
+        self.declaration.invalidate_recordset()
+        domain = self.env["l10n_br_sped.efd_icms_ipi.c100"]._odoo_domain(
+            None, self.declaration
+        )
+        return self.env["l10n_br_fiscal.document"].search(domain).ids
+
+    def _reversed_bill(self, number, **reversal_vals):
+        """A third party's bill and the credit note that reverses it."""
+        original = self._document(
+            number,
+            fiscal_operation_type="in",
+            issuer="partner",
+            lines=[self._icms_line()],
+        )
+        bill = self._move_of(original, "in_invoice")
+        shadow = self._document(
+            number + 100,
+            issuer="partner",
+            lines=[self._icms_line()],
+            **reversal_vals,
+        )
+        self._move_of(shadow, "in_refund", reversed_entry_id=bill.id)
+        return original, shadow
+
+    def test_reversal_of_a_bill_is_not_bookkept(self):
+        """A loja estorna a fatura de compra ("Divergência com o pedido").
+
+        O estorno ganha um documento fiscal de saída do mesmo fornecedor, sem
+        chave e com a chave da NF-e original no número: o PVA recusa o NUM_DOC.
+        A mercadoria entrou e ficou; a entrada original continua no arquivo.
+        """
+        if "move_ids" not in self.env["l10n_br_fiscal.document"]._fields:
+            self.skipTest("l10n_br_account is not installed")
+        original, shadow = self._reversed_bill(
+            82, document_number=fake_key(82), document_key=False
+        )
+        ids = self._bookkept_ids()
+        self.assertNotIn(shadow.id, ids)
+        self.assertIn(original.id, ids)
+
+    def test_credit_document_with_a_key_of_its_own_is_bookkept(self):
+        """Um documento que o terceiro emitiu de verdade tem chave própria."""
+        if "move_ids" not in self.env["l10n_br_fiscal.document"]._fields:
+            self.skipTest("l10n_br_account is not installed")
+        __, issued = self._reversed_bill(84)
+        self.assertTrue(issued.document_key)
+        self.assertIn(issued.id, self._bookkept_ids())
+
     def _obligation(self, kind, code, uf=None, day=9, months=1):
         return self.env["l10n_br_sped_efd_icms_ipi.obligation"].create(
             {
